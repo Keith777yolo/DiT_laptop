@@ -28,6 +28,15 @@ To train a DiT, you can use the `train.py` script.
 ```bash
 python train.py
 ```
+By default the script downloads CIFAR-10 into `./data` and uses a laptop-friendly
+batch size:
+```bash
+python train.py --data-dir ./data --batch-size 32 --num-workers 2 --n-steps 50000 --no-wandb
+```
+You can lower `--batch-size` further, for example to `16`, if your GPU memory is
+limited. FID evaluation is disabled by default; enable it with `--fid-every 50000`
+when you want a slower evaluation run.
+
 I use `wandb` for logging. If you don't want to use it, you can remove the logger in `train.py`. You can also check the log of the latest training on wandb [here](https://wandb.ai/archimickey/dit-cfm/runs/19ylvvzr?nw=nwuserarchimickey). I have trained the model on CIFAR10 dataset for 200k steps. The model is not converged yet by looking at the FID, more training may lead to better results.
 
 
