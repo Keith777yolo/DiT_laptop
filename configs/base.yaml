@@ -1,0 +1,7 @@
+model_size: base
+dim: 384
+depth: 12
+num_heads: 6
+patch_size: 2
+mlp_ratio: 4.0
+num_register_tokens: 4

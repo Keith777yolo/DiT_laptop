@@ -6,6 +6,7 @@ from timm.models.vision_transformer import PatchEmbed, Mlp
 from timm.models.vision_transformer import Attention
 import torch.nn.functional as F
 from einops import repeat, pack, unpack
+from torch.utils.checkpoint import checkpoint
 
 
 def modulate(x, scale, shift):
@@ -67,7 +68,7 @@ class LabelEmbedder(nn.Module):
 
 
 class RMSNorm(nn.Module):
-    def __init__(self, dim):
+    def __init__(self, dim, **kwargs):
         super().__init__()
         self.scale = dim**0.5
         self.g = nn.Parameter(torch.ones(1))
@@ -75,12 +76,44 @@ class RMSNorm(nn.Module):
     def forward(self, x):
         return F.normalize(x, dim=-1) * self.scale * self.g
 
+
+class LocalConvBranch(nn.Module):
+    def __init__(self, dim, grid_size):
+        super().__init__()
+        self.grid_size = grid_size
+        self.net = nn.Sequential(
+            nn.Conv2d(dim, dim, kernel_size=3, padding=1, groups=dim),
+            nn.GELU(approximate="tanh"),
+            nn.Conv2d(dim, dim, kernel_size=1),
+        )
+
+    def forward(self, x):
+        b, n, d = x.shape
+        h = w = self.grid_size
+        x_img = x.transpose(1, 2).reshape(b, d, h, w)
+        x_img = self.net(x_img)
+        return x_img.reshape(b, d, n).transpose(1, 2)
+
+
 class DiTBlock(nn.Module):
-    def __init__(self, dim, num_heads, mlp_ratio=4.0):
+    def __init__(
+        self,
+        dim,
+        num_heads,
+        mlp_ratio=4.0,
+        num_image_tokens=None,
+        use_local_conv=False,
+    ):
         super().__init__()
         self.norm1 = RMSNorm(dim)
         self.attn = Attention(dim, num_heads=num_heads, qkv_bias=True, qk_norm=True, norm_layer=RMSNorm)
         self.norm2 = RMSNorm(dim)
+        self.num_image_tokens = num_image_tokens
+        self.local_conv = None
+        if use_local_conv:
+            grid_size = int(num_image_tokens**0.5)
+            assert grid_size * grid_size == num_image_tokens
+            self.local_conv = LocalConvBranch(dim, grid_size)
         mlp_dim = int(dim * mlp_ratio)
         approx_gelu = lambda: nn.GELU(approximate="tanh")
         self.mlp = Mlp(
@@ -95,6 +128,11 @@ class DiTBlock(nn.Module):
         x = x + gate_msa.unsqueeze(1) * self.attn(
             modulate(self.norm1(x), scale_msa, shift_msa)
         )
+        if self.local_conv is not None:
+            image_tokens = x[:, : self.num_image_tokens]
+            register_tokens = x[:, self.num_image_tokens :]
+            image_tokens = image_tokens + self.local_conv(image_tokens)
+            x = torch.cat([image_tokens, register_tokens], dim=1)
         x = x + gate_mlp.unsqueeze(1) * self.mlp(
             modulate(self.norm2(x), scale_mlp, shift_mlp)
         )
@@ -125,6 +163,8 @@ class DiT(nn.Module):
         num_heads=16,
         mlp_ratio=4.0,
         num_register_tokens=4,
+        use_local_conv=False,
+        use_checkpoint=False,
         class_dropout_prob=0.1,
         num_classes=1000,
         learn_sigma=True,
@@ -136,6 +176,7 @@ class DiT(nn.Module):
         self.patch_size = patch_size
         self.num_heads = num_heads
         self.num_classes = num_classes
+        self.use_checkpoint = use_checkpoint
         
         self.x_embedder = PatchEmbed(input_size, patch_size, in_channels, dim)
         self.t_embedder = TimestepEmbedder(dim)
@@ -153,7 +194,14 @@ class DiT(nn.Module):
         self.pos_embed = nn.Parameter(torch.zeros(1, num_patches, dim), requires_grad=False)
         
         self.blocks = nn.ModuleList([
-            DiTBlock(dim, num_heads, mlp_ratio) for _ in range(depth)
+            DiTBlock(
+                dim,
+                num_heads,
+                mlp_ratio,
+                num_image_tokens=num_patches,
+                use_local_conv=use_local_conv,
+            )
+            for _ in range(depth)
         ])
         self.final_layer = FinalLayer(dim, patch_size, self.out_channels)
         
@@ -236,7 +284,10 @@ class DiT(nn.Module):
         c = c + y                                # (N, D)
         
         for i, block in enumerate(self.blocks):
-            x = block(x, c)                      # (N, T, D)
+            if self.use_checkpoint and self.training:
+                x = checkpoint(block, x, c, use_reentrant=False)
+            else:
+                x = block(x, c)                  # (N, T, D)
             
         #unpack cls token and register token
         x, _ = unpack(x, ps, 'b * d')

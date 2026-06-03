@@ -3,4 +3,6 @@ images
 results
 wandb
 data
+logs
+samples
 *.pth

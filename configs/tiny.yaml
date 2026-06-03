@@ -1,0 +1,7 @@
+model_size: tiny
+dim: 192
+depth: 6
+num_heads: 3
+patch_size: 2
+mlp_ratio: 4.0
+num_register_tokens: 4

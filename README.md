@@ -29,13 +29,31 @@ To train a DiT, you can use the `train.py` script.
 python train.py
 ```
 By default the script downloads CIFAR-10 into `./data` and uses a laptop-friendly
-batch size:
+Tiny DiT preset:
 ```bash
-python train.py --data-dir ./data --batch-size 32 --num-workers 2 --n-steps 50000 --no-wandb
+python train.py --data-dir ./data --model-size tiny --batch-size 32 --num-workers 2 --n-steps 50000 --no-wandb
 ```
 You can lower `--batch-size` further, for example to `16`, if your GPU memory is
 limited. FID evaluation is disabled by default; enable it with `--fid-every 50000`
 when you want a slower evaluation run.
+
+For laptop experiments, use the lightweight configs and gradient accumulation:
+```bash
+python train.py --config configs/tiny.yaml --batch-size 16 --accum-steps 4 --lr-schedule cosine --warmup-steps 1000 --grad-clip 1.0 --no-wandb
+python train.py --config configs/small.yaml --batch-size 16 --accum-steps 4 --lr-schedule cosine --warmup-steps 1000 --grad-clip 1.0 --no-wandb
+python train.py --config configs/patch4_tiny.yaml --batch-size 32 --accum-steps 2 --lr-schedule cosine --warmup-steps 1000 --grad-clip 1.0 --no-wandb
+python train.py --config configs/lite_conv.yaml --run-name lite_conv_v2 --batch-size 32 --accum-steps 2 --n-steps 100000 --lr 2e-4 --weight-decay 0.01 --lr-schedule cosine --min-lr-ratio 0.1 --warmup-steps 2000 --grad-clip 1.0 --ema-decay 0.9995 --time-sampler beta --loss-weighting bell --sample-solver heun --fid-every 5000 --fid-samples 1000 --fid-cfg-scale 2.5 --fid-solver heun --channels-last --checkpoint-every 5000 --no-wandb --checkpoint-path checkpoints/lite_conv_v2_100k.pth
+```
+The training loop uses CIFAR-style random crop augmentation, cosine learning-rate
+decay with warmup, optional gradient clipping, non-finite loss skipping, and
+gradient accumulation. The `lite_conv` config reduces DiT token count with
+`patch_size=4` and adds a lightweight local convolution branch inside each
+Transformer block to preserve local image detail. Training speed, gradient norm,
+learning rate, and CUDA memory statistics are written to `logs/train_stats.csv`.
+Periodic checkpoints are saved under `checkpoints/<run-name>/step*.pth`, and the
+lowest window-loss checkpoint is saved as `checkpoints/<run-name>/best_loss.pth`.
+When FID evaluation is enabled, the lowest FID checkpoint is saved as
+`checkpoints/<run-name>/best_fid.pth`.
 
 I use `wandb` for logging. If you don't want to use it, you can remove the logger in `train.py`. You can also check the log of the latest training on wandb [here](https://wandb.ai/archimickey/dit-cfm/runs/19ylvvzr?nw=nwuserarchimickey). I have trained the model on CIFAR10 dataset for 200k steps. The model is not converged yet by looking at the FID, more training may lead to better results.
 

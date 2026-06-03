@@ -1,0 +1,7 @@
+model_size: small
+dim: 256
+depth: 8
+num_heads: 4
+patch_size: 2
+mlp_ratio: 4.0
+num_register_tokens: 4
